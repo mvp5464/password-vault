@@ -1,0 +1,212 @@
+import { login, listEntries } from "@/api";
+import { useState, useMemo } from "react";
+import { Search, Lock, ShieldCheck, LogOut, PlusCircle } from "lucide-react";
+import type { VaultEntryType } from "@/utils/types";
+
+// components
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { EntryForm } from "@/components/EntryForm";
+import { VaultCard } from "@/components/VaultCard";
+import { Separator } from "@/components/ui/separator";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+} from "@/components/ui/card";
+import { Navbar } from "./Navbar";
+
+export default function Dashboard() {
+  const [master, setMaster] = useState("");
+  const [loggedIn, setLoggedIn] = useState(false);
+  const [vault, setVault] = useState<VaultEntryType[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedEntry, setSelectedEntry] = useState<VaultEntryType | null>(
+    null,
+  );
+
+  const fetchVault = async () => {
+    const entries = await listEntries(master);
+    setVault(entries);
+  };
+
+  const handleLogin = async () => {
+    const res = await login(master);
+    if (res.success) {
+      setLoggedIn(true);
+      fetchVault();
+    }
+  };
+
+  const handleLogout = () => {
+    setLoggedIn(false);
+    setMaster("");
+    setVault([]);
+  };
+
+  const filteredVault = useMemo(() => {
+    return vault.filter(
+      (entry) =>
+        entry.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        entry.username.toLowerCase().includes(searchQuery.toLowerCase()),
+    );
+  }, [vault, searchQuery]);
+
+  if (!loggedIn) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-900 transition-colors duration-300">
+        <Navbar loggedIn={false} onLogout={() => {}} />
+
+        <div className="flex items-center justify-center p-4 h-[calc(100vh-64px)]">
+          <div className="absolute inset-0 bg-[url('https://grainy-gradients.vercel.app/noise.svg')] opacity-20 brightness-100 dark:brightness-50 pointer-events-none"></div>
+
+          <Card className="w-full max-w-md shadow-2xl border-t-4 border-t-primary bg-white/80 dark:bg-slate-950/80 backdrop-blur-sm dark:border-slate-800 relative z-10">
+            <CardHeader className="space-y-1 text-center">
+              <div className="mx-auto bg-primary/10 dark:bg-primary/20 w-16 h-16 rounded-2xl flex items-center justify-center mb-4 rotate-3 hover:rotate-0 transition-transform duration-300">
+                <Lock className="text-primary w-8 h-8" />
+              </div>
+              <CardTitle className="text-3xl font-bold tracking-tight dark:text-white">
+                Unlock Vault
+              </CardTitle>
+              <CardDescription className="text-slate-500 dark:text-slate-400">
+                Enter your master password to access your encrypted keys
+              </CardDescription>
+            </CardHeader>
+
+            <CardContent className="space-y-4">
+              <div className="space-y-2">
+                <Input
+                  type="password"
+                  placeholder="Master Password"
+                  className="h-12 bg-white dark:bg-slate-900 dark:border-slate-700 focus-visible:ring-primary"
+                  value={master}
+                  onChange={(e) => setMaster(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleLogin()}
+                />
+              </div>
+              <Button
+                className="w-full h-12 text-lg font-semibold shadow-lg shadow-primary/20 hover:shadow-primary/40 transition-all active:scale-[0.98]"
+                onClick={handleLogin}
+              >
+                Decrypt Data
+              </Button>
+
+              <div className="pt-4 flex items-center justify-center gap-2 text-xs text-slate-400 dark:text-slate-500 uppercase tracking-widest">
+                <ShieldCheck className="w-3 h-3" />
+                End-to-End Encrypted
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    /* Apply dark mode responsive background and text colors to the root container */
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col transition-colors duration-300">
+      {/* Navbar: We use your custom Navbar here instead of a plain header */}
+      <Navbar loggedIn={loggedIn} onLogout={handleLogout} />
+
+      <main className="flex-1 flex flex-col md:flex-row p-4 md:p-8 gap-8 max-w-7xl mx-auto w-full">
+        {/* Left Column: Form Section */}
+        <aside className="w-full md:w-80 shrink-0">
+          <div className="sticky top-24 space-y-4">
+            <div className="flex items-center justify-between px-1">
+              <h2 className="font-semibold text-slate-700 dark:text-slate-300">
+                Manage Entry
+              </h2>
+              {selectedEntry && (
+                <Button
+                  variant="link"
+                  size="sm"
+                  onClick={() => setSelectedEntry(null)}
+                  className="h-auto p-0 text-primary dark:text-primary-foreground"
+                >
+                  Clear Selection
+                </Button>
+              )}
+            </div>
+
+            <EntryForm
+              master={master}
+              selected={selectedEntry}
+              onSaved={() => {
+                fetchVault();
+                setSelectedEntry(null);
+              }}
+              onUpdated={() => {
+                fetchVault();
+                setSelectedEntry(null);
+              }}
+              onCancel={() => setSelectedEntry(null)}
+            />
+          </div>
+        </aside>
+
+        {/* Right Column: Vault Content */}
+        <section className="flex-1 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <h1 className="text-2xl font-bold">Your Vault</h1>
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                Securely store and manage your login credentials.
+              </p>
+            </div>
+
+            <div className="relative w-full sm:w-72">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
+              <Input
+                placeholder="Search accounts..."
+                className="pl-10 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <Separator className="bg-slate-200 dark:bg-slate-800" />
+
+          {/* Grid Layout */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {filteredVault.map((entry) => (
+              <VaultCard
+                key={entry.id}
+                entry={entry}
+                master={master}
+                isSelected={selectedEntry?.id === entry.id}
+                onEdit={() => setSelectedEntry(entry)}
+                onDeleted={fetchVault}
+              />
+            ))}
+
+            {/* Empty States: Updated with Dark Mode Support */}
+            {filteredVault.length === 0 && vault.length > 0 && (
+              <div className="col-span-full py-20 text-center bg-slate-100/50 dark:bg-slate-900/50 rounded-xl border-2 border-dashed border-slate-200 dark:border-slate-800">
+                <Search className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto mb-3" />
+                <h3 className="font-medium">No matches found</h3>
+                <p className="text-slate-500 dark:text-slate-400 text-sm">
+                  Try adjusting your search terms.
+                </p>
+              </div>
+            )}
+
+            {vault.length === 0 && (
+              <div className="col-span-full py-20 text-center bg-white dark:bg-slate-900 rounded-xl border-2 border-dashed border-slate-200 dark:border-slate-800 shadow-sm">
+                <PlusCircle className="w-12 h-12 text-primary/40 mx-auto mb-4" />
+                <h3 className="text-xl font-semibold">Your vault is empty</h3>
+                <p className="text-slate-500 dark:text-slate-400 mt-2 max-w-xs mx-auto">
+                  Add your first password using the form on the left to keep it
+                  safe.
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
