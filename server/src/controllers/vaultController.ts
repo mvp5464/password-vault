@@ -1,5 +1,5 @@
 import type { RequestHandler } from "express";
-import { CreateEntrySchema, LoginSchema } from "../config/zod";
+import { CreateEntrySchema, UpdateEntrySchema, LoginSchema } from "../config/zod";
 import { verifyMaster } from "../utils/auth";
 import { decrypt, deriveKey, encrypt } from "../utils/crypto";
 import { db } from "../config/db";
@@ -7,6 +7,59 @@ import z from "zod";
 import { loginRateLimit } from "../middleware/loginRateLimit";
 
 const SALT = process.env.ENCRYPTION_SALT!;
+
+type EntryInput =
+  | z.infer<typeof CreateEntrySchema>
+  | z.infer<typeof UpdateEntrySchema>;
+
+/**
+ * Map a validated entry to the columns we persist. Login uses the dedicated
+ * `username`/`password` columns (unchanged); every other type stores all of
+ * its sensitive fields as one encrypted JSON blob in `data`.
+ */
+function toColumns(entry: EntryInput, key: Buffer) {
+  if (entry.type === "login") {
+    return {
+      username: entry.username,
+      password: encrypt(entry.password, key),
+      data: "",
+    };
+  }
+
+  // Strip the envelope fields; everything else is the type payload.
+  const { master, type, name, ...rest } = entry as EntryInput & {
+    master: string;
+    id?: number;
+  };
+  delete (rest as { id?: number }).id;
+
+  return {
+    username: "",
+    password: "",
+    data: encrypt(JSON.stringify(rest), key),
+  };
+}
+
+/** Turn a DB row back into the uniform, type-aware object the client expects. */
+function rowToEntry(row: any, key: Buffer) {
+  const base = {
+    id: row.id,
+    type: row.type ?? "login",
+    name: row.name,
+    usageCount: row.usage_count,
+  };
+
+  if (base.type === "login") {
+    return {
+      ...base,
+      username: row.username,
+      password: row.password ? decrypt(row.password, key) : "",
+    };
+  }
+
+  const fields = row.data ? JSON.parse(decrypt(row.data, key)) : {};
+  return { ...base, ...fields };
+}
 
 /* -------- LOGIN -------- */
 export const login: RequestHandler = async (req, res) => {
@@ -36,20 +89,19 @@ export const addEntry: RequestHandler = async (req, res) => {
     return res.status(400).json({ error: parsed.error.issues?.[0]?.message });
   }
 
-  const { master, name, username, password } = parsed.data;
+  const { master, type, name } = parsed.data;
 
   if (!(await verifyMaster(master))) {
     return res.status(401).send("Unauthorized");
   }
 
   const key = deriveKey(master, SALT);
-  const enc = encrypt(password, key);
+  const { username, password, data } = toColumns(parsed.data, key);
 
-  db.run("INSERT INTO vault (name, username, password) VALUES (?, ?, ?)", [
-    name,
-    username,
-    enc,
-  ]);
+  db.run(
+    "INSERT INTO vault (type, name, username, password, data) VALUES (?, ?, ?, ?, ?)",
+    [type, name, username, password, data],
+  );
 
   return res.json({ success: true });
 };
@@ -72,13 +124,7 @@ export const listEntries: RequestHandler = async (req, res) => {
   const rows = db
     .query("SELECT * FROM vault")
     .all()
-    .map((r: any) => ({
-      id: r.id,
-      name: r.name,
-      username: r.username,
-      password: decrypt(r.password, key),
-      usageCount: r.usage_count,
-    }));
+    .map((r: any) => rowToEntry(r, key));
 
   return res.json(rows);
 };
@@ -131,35 +177,25 @@ export const deleteEntry: RequestHandler = async (req, res) => {
 
 /* -------- UPDATE -------- */
 export const updateEntry: RequestHandler = async (req, res) => {
-  const parsed = z
-    .object({
-      master: z.string(),
-      id: z.number(),
-      name: z.string(),
-      username: z.string(),
-      password: z.string(),
-    })
-    .safeParse(req.body);
+  const parsed = UpdateEntrySchema.safeParse(req.body);
 
   if (!parsed.success) {
     return res.status(400).json({ error: parsed.error.issues?.[0]?.message });
   }
 
-  const { master, id, name, username, password } = parsed.data;
+  const { master, id, type, name } = parsed.data;
 
   if (!(await verifyMaster(master))) {
     return res.status(401).send("Unauthorized");
   }
 
   const key = deriveKey(master, SALT);
-  const enc = encrypt(password, key);
+  const { username, password, data } = toColumns(parsed.data, key);
 
-  db.run("UPDATE vault SET name = ?, username = ?, password = ? WHERE id = ?", [
-    name,
-    username,
-    enc,
-    id,
-  ]);
+  db.run(
+    "UPDATE vault SET type = ?, name = ?, username = ?, password = ?, data = ? WHERE id = ?",
+    [type, name, username, password, data, id],
+  );
 
   return res.json({ success: true });
 };

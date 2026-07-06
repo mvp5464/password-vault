@@ -1,7 +1,8 @@
 import { login, listEntries } from "@/api";
 import { useState, useMemo } from "react";
 import { Search, Lock, ShieldCheck, PlusCircle, ArrowUpDown } from "lucide-react";
-import type { VaultEntryType } from "@/utils/types";
+import type { VaultEntryType, ItemType } from "@/utils/types";
+import { cn } from "@/lib/utils";
 
 // components
 import { Button } from "@/components/ui/button";
@@ -27,12 +28,49 @@ const SORT_OPTIONS: { value: SortOption; label: string }[] = [
   { value: "name", label: "Name (A–Z)" },
 ];
 
+type TypeFilter = "all" | ItemType;
+
+const TYPE_TABS: { value: TypeFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "login", label: "Logins" },
+  { value: "card", label: "Cards" },
+  { value: "id", label: "IDs" },
+  { value: "note", label: "Notes" },
+  { value: "custom", label: "Custom" },
+];
+
+// Non-sensitive text used for search. Deliberately excludes secrets
+// (passwords, card/ID numbers, CVV/PIN) so they never leak via filtering.
+function entryHaystack(entry: VaultEntryType): string {
+  const parts: string[] = [entry.name];
+  switch (entry.type) {
+    case "login":
+      parts.push(entry.username);
+      break;
+    case "card":
+      parts.push(entry.cardholder, entry.network ?? "");
+      break;
+    case "id":
+      parts.push(entry.docType, entry.fullName, entry.authority ?? "");
+      break;
+    case "note":
+      parts.push(entry.content);
+      break;
+    case "custom":
+      parts.push(...entry.fields.map((f) => f.label));
+      break;
+  }
+  return parts.join(" ").toLowerCase();
+}
+
 export default function Dashboard() {
   const [master, setMaster] = useState("");
   const [loggedIn, setLoggedIn] = useState(false);
   const [vault, setVault] = useState<VaultEntryType[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<SortOption>("first-added");
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
+  const [newType, setNewType] = useState<ItemType>("login");
   const [selectedEntry, setSelectedEntry] = useState<VaultEntryType | null>(
     null,
   );
@@ -69,10 +107,11 @@ export default function Dashboard() {
   };
 
   const filteredVault = useMemo(() => {
+    const q = searchQuery.toLowerCase();
     const filtered = vault.filter(
       (entry) =>
-        entry.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        entry.username.toLowerCase().includes(searchQuery.toLowerCase()),
+        (typeFilter === "all" || entry.type === typeFilter) &&
+        entryHaystack(entry).includes(q),
     );
 
     const sorted = [...filtered];
@@ -92,7 +131,16 @@ export default function Dashboard() {
         break;
     }
     return sorted;
-  }, [vault, searchQuery, sortBy]);
+  }, [vault, searchQuery, sortBy, typeFilter]);
+
+  // Per-type counts for the tab badges.
+  const typeCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: vault.length };
+    for (const entry of vault) {
+      counts[entry.type] = (counts[entry.type] ?? 0) + 1;
+    }
+    return counts;
+  }, [vault]);
 
   if (!loggedIn) {
     return (
@@ -173,6 +221,8 @@ export default function Dashboard() {
             <EntryForm
               master={master}
               selected={selectedEntry}
+              newType={newType}
+              onTypeChange={setNewType}
               onSaved={() => {
                 fetchVault();
                 setSelectedEntry(null);
@@ -226,6 +276,39 @@ export default function Dashboard() {
           </div>
 
           <Separator className="bg-slate-200 dark:bg-slate-800" />
+
+          {/* Type filter tabs */}
+          <div className="flex flex-wrap gap-2">
+            {TYPE_TABS.map((tab) => {
+              const active = typeFilter === tab.value;
+              const count = typeCounts[tab.value] ?? 0;
+              return (
+                <button
+                  key={tab.value}
+                  type="button"
+                  onClick={() => setTypeFilter(tab.value)}
+                  className={cn(
+                    "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors border",
+                    active
+                      ? "bg-primary text-primary-foreground border-transparent shadow-sm"
+                      : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700",
+                  )}
+                >
+                  {tab.label}
+                  <span
+                    className={cn(
+                      "text-[10px] rounded-full px-1.5 py-0.5",
+                      active
+                        ? "bg-white/20"
+                        : "bg-slate-100 dark:bg-slate-800 text-slate-400",
+                    )}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
           {/* Grid Layout */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
