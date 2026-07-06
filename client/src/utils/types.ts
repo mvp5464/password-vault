@@ -3,6 +3,7 @@ export interface VaultEntryType {
   name: string;
   username: string;
   password: string;
+  usageCount: number;
 }
 
 export interface EntryFormPropsType {

@@ -2,7 +2,6 @@ const BASE_URL =
   import.meta.env.VITE_API_URL || "http://localhost:3001/password/api/v1";
 
 export async function login(master: string) {
-  console.log({ BASE_URL });
   const res = await fetch(`${BASE_URL}/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -43,6 +42,15 @@ export async function listEntries(master: string) {
 
 export async function deleteEntry(master: string, id: number) {
   const res = await fetch(`${BASE_URL}/delete`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ master, id }),
+  });
+  return res.json();
+}
+
+export async function useEntry(master: string, id: number) {
+  const res = await fetch(`${BASE_URL}/use`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ master, id }),

@@ -1,4 +1,4 @@
-import { deleteEntry } from "@/api";
+import { deleteEntry, useEntry } from "@/api";
 import { useState } from "react";
 import {
   Trash2,
@@ -19,14 +19,25 @@ export function VaultCard({
   isSelected,
   onEdit,
   onDeleted,
+  onUsed,
 }: any) {
   const [visible, setVisible] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copiedField, setCopiedField] = useState<"username" | "password" | null>(
+    null,
+  );
 
-  const copyToClipboard = (text: string) => {
+  const copyToClipboard = (text: string, field: "username" | "password") => {
     navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000); // Reset icon after 2s
+    setCopiedField(field);
+    setTimeout(() => setCopiedField(null), 2000); // Reset icon after 2s
+
+    // Only copying the password counts as a "use". Increment server-side
+    // (fire-and-forget) and let the parent update its local copy so
+    // "Most used" sorting reacts immediately.
+    if (field === "password") {
+      useEntry(master, entry.id).catch(() => {});
+      onUsed?.(entry.id);
+    }
   };
 
   const handleDelete = async () => {
@@ -54,12 +65,39 @@ export function VaultCard({
             </div>
 
             <div className="overflow-hidden">
-              <h3 className="font-bold text-slate-900 dark:text-slate-100 truncate">
-                {entry.name}
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                {entry.username}
-              </p>
+              <div className="flex items-center gap-2">
+                <h3 className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                  {entry.name}
+                </h3>
+                {entry.usageCount > 0 && (
+                  <span className="shrink-0 text-[10px] font-medium text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-800 rounded-full px-1.5 py-0.5">
+                    {entry.usageCount}×
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1">
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {entry.username}
+                </p>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  title="Copy username"
+                  className={cn(
+                    "h-5 w-5 shrink-0 transition-colors hover:bg-white dark:hover:bg-slate-800",
+                    copiedField === "username"
+                      ? "text-green-600 dark:text-green-400"
+                      : "text-slate-400",
+                  )}
+                  onClick={() => copyToClipboard(entry.username, "username")}
+                >
+                  {copiedField === "username" ? (
+                    <Check className="w-3 h-3" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                </Button>
+              </div>
             </div>
           </div>
 
@@ -109,13 +147,13 @@ export function VaultCard({
               size="icon"
               className={cn(
                 "h-9 w-9 md:h-8 md:w-8 transition-colors hover:bg-white dark:hover:bg-slate-800",
-                copied
+                copiedField === "password"
                   ? "text-green-600 dark:text-green-400"
                   : "text-slate-500",
               )}
-              onClick={() => copyToClipboard(entry.password)}
+              onClick={() => copyToClipboard(entry.password, "password")}
             >
-              {copied ? (
+              {copiedField === "password" ? (
                 <Check className="w-4 h-4" />
               ) : (
                 <Copy className="w-4 h-4" />

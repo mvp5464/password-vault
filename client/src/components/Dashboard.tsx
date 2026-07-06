@@ -1,12 +1,11 @@
 import { login, listEntries } from "@/api";
 import { useState, useMemo } from "react";
-import { Search, Lock, ShieldCheck, LogOut, PlusCircle } from "lucide-react";
+import { Search, Lock, ShieldCheck, PlusCircle, ArrowUpDown } from "lucide-react";
 import type { VaultEntryType } from "@/utils/types";
 
 // components
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { EntryForm } from "@/components/EntryForm";
 import { VaultCard } from "@/components/VaultCard";
 import { Separator } from "@/components/ui/separator";
@@ -19,11 +18,21 @@ import {
 } from "@/components/ui/card";
 import { Navbar } from "./Navbar";
 
+type SortOption = "first-added" | "recent" | "most-used" | "name";
+
+const SORT_OPTIONS: { value: SortOption; label: string }[] = [
+  { value: "first-added", label: "First added" },
+  { value: "recent", label: "Recently added" },
+  { value: "most-used", label: "Most used" },
+  { value: "name", label: "Name (A–Z)" },
+];
+
 export default function Dashboard() {
   const [master, setMaster] = useState("");
   const [loggedIn, setLoggedIn] = useState(false);
   const [vault, setVault] = useState<VaultEntryType[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState<SortOption>("first-added");
   const [selectedEntry, setSelectedEntry] = useState<VaultEntryType | null>(
     null,
   );
@@ -47,13 +56,43 @@ export default function Dashboard() {
     setVault([]);
   };
 
+  // Optimistically bump the local usage count so "Most used" reorders
+  // immediately, without waiting for a refetch.
+  const handleUsed = (id: number) => {
+    setVault((prev) =>
+      prev.map((entry) =>
+        entry.id === id
+          ? { ...entry, usageCount: entry.usageCount + 1 }
+          : entry,
+      ),
+    );
+  };
+
   const filteredVault = useMemo(() => {
-    return vault.filter(
+    const filtered = vault.filter(
       (entry) =>
         entry.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
         entry.username.toLowerCase().includes(searchQuery.toLowerCase()),
     );
-  }, [vault, searchQuery]);
+
+    const sorted = [...filtered];
+    switch (sortBy) {
+      case "most-used":
+        sorted.sort((a, b) => b.usageCount - a.usageCount || a.id - b.id);
+        break;
+      case "recent":
+        sorted.sort((a, b) => b.id - a.id);
+        break;
+      case "name":
+        sorted.sort((a, b) => a.name.localeCompare(b.name));
+        break;
+      case "first-added":
+      default:
+        sorted.sort((a, b) => a.id - b.id);
+        break;
+    }
+    return sorted;
+  }, [vault, searchQuery, sortBy]);
 
   if (!loggedIn) {
     return (
@@ -157,14 +196,32 @@ export default function Dashboard() {
               </p>
             </div>
 
-            <div className="relative w-full sm:w-72">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
-              <Input
-                placeholder="Search accounts..."
-                className="pl-10 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              <div className="relative flex-1 sm:w-72">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
+                <Input
+                  placeholder="Search accounts..."
+                  className="pl-10 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+              </div>
+
+              <div className="relative shrink-0">
+                <ArrowUpDown className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4 pointer-events-none" />
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortOption)}
+                  title="Sort entries"
+                  className="h-9 appearance-none rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm pl-9 pr-8 text-sm text-slate-700 dark:text-slate-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary cursor-pointer"
+                >
+                  {SORT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
@@ -180,6 +237,7 @@ export default function Dashboard() {
                 isSelected={selectedEntry?.id === entry.id}
                 onEdit={() => setSelectedEntry(entry)}
                 onDeleted={fetchVault}
+                onUsed={handleUsed}
               />
             ))}
 

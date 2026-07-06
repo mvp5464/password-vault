@@ -51,9 +51,14 @@ export function EntryForm({
       onUpdated();
     } else {
       await addEntry({ master, name, username, password });
+      // selected is already null here, so the useEffect won't re-run —
+      // clear the inputs explicitly after a successful add.
+      setName("");
+      setUsername("");
+      setPassword("");
+      setShowPassword(false);
       onSaved();
     }
-    // Form is cleared by useEffect when selected becomes null
   };
 
   return (
