@@ -1,6 +1,7 @@
 import type { RequestHandler } from "express";
 import { CreateEntrySchema, UpdateEntrySchema, LoginSchema } from "../config/zod";
 import { verifyMaster } from "../utils/auth";
+import { applyGate } from "../utils/passwordGate";
 import { decrypt, deriveKey, encrypt } from "../utils/crypto";
 import { db } from "../config/db";
 import z from "zod";
@@ -77,8 +78,14 @@ export const login: RequestHandler = async (req, res) => {
 
   const { password } = parsed.data;
 
+  // Time-based gate: strip the date prefix / hour suffix before the real check.
+  const gate = applyGate(password);
+  if (!gate.ok) {
+    return res.json({ success: false });
+  }
+
   return res.json({
-    success: await verifyMaster(password),
+    success: await verifyMaster(gate.base),
   });
 };
 

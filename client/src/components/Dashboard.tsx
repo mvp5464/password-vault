@@ -1,5 +1,11 @@
 import { login, listEntries } from "@/api";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
+import {
+  loadSession,
+  saveSession,
+  clearSession,
+  SESSION_TTL_DAYS,
+} from "@/utils/session";
 import { Search, Lock, ShieldCheck, PlusCircle, ArrowUpDown } from "lucide-react";
 import type { VaultEntryType, ItemType } from "@/utils/types";
 import { cn } from "@/lib/utils";
@@ -9,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EntryForm } from "@/components/EntryForm";
 import { VaultCard } from "@/components/VaultCard";
+import { IstClock } from "@/components/IstClock";
 import { Separator } from "@/components/ui/separator";
 import {
   Card,
@@ -66,6 +73,7 @@ function entryHaystack(entry: VaultEntryType): string {
 export default function Dashboard() {
   const [master, setMaster] = useState("");
   const [loggedIn, setLoggedIn] = useState(false);
+  const [remember, setRemember] = useState(false);
   const [vault, setVault] = useState<VaultEntryType[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<SortOption>("first-added");
@@ -75,24 +83,57 @@ export default function Dashboard() {
     null,
   );
 
-  const fetchVault = async () => {
-    const entries = await listEntries(master);
+  const fetchVault = async (m: string = master) => {
+    const entries = await listEntries(m);
     setVault(entries);
   };
 
   const handleLogin = async () => {
+    // `master` is the wrapped input "<date+2><base><hour+1>"; the server gate
+    // verifies and strips it. Everything after login uses the stripped base,
+    // since data endpoints derive the encryption key from it.
     const res = await login(master);
     if (res.success) {
+      const base = master.slice(2, -2);
+      setMaster(base);
       setLoggedIn(true);
-      fetchVault();
+      // Only persist if the user opted in; otherwise clear any prior session.
+      if (remember) await saveSession(base);
+      else clearSession();
+      fetchVault(base);
     }
   };
 
   const handleLogout = () => {
     setLoggedIn(false);
     setMaster("");
+    setRemember(false);
     setVault([]);
+    clearSession();
   };
+
+  // Restore a remembered session on load. The stored value is the base master;
+  // since `/login` now requires the time-wrapped form, we re-verify by fetching
+  // the vault directly (listEntries throws on 401). Remember-me is an explicit
+  // trusted-device opt-in, so it intentionally bypasses the fresh-login gate.
+  useEffect(() => {
+    (async () => {
+      const stored = await loadSession();
+      if (!stored) return;
+      try {
+        const entries = await listEntries(stored);
+        setMaster(stored);
+        setRemember(true);
+        setLoggedIn(true);
+        saveSession(stored); // sliding window: renew expiry on each visit
+        setVault(entries);
+      } catch {
+        clearSession();
+      }
+    })();
+    // run once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Optimistically bump the local usage count so "Most used" reorders
   // immediately, without waiting for a refetch.
@@ -164,6 +205,8 @@ export default function Dashboard() {
             </CardHeader>
 
             <CardContent className="space-y-4">
+              <IstClock />
+
               <div className="space-y-2">
                 <Input
                   type="password"
@@ -174,6 +217,17 @@ export default function Dashboard() {
                   onKeyDown={(e) => e.key === "Enter" && handleLogin()}
                 />
               </div>
+
+              <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400 cursor-pointer select-none px-1">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(e) => setRemember(e.target.checked)}
+                  className="accent-primary w-4 h-4"
+                />
+                Remember me for {SESSION_TTL_DAYS} days on this device
+              </label>
+
               <Button
                 className="w-full h-12 text-lg font-semibold shadow-lg shadow-primary/20 hover:shadow-primary/40 transition-all active:scale-[0.98]"
                 onClick={handleLogin}

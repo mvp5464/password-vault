@@ -35,3 +35,6 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 
 # Database
 vault.db
+
+# Private per-user unlock gate (copy gate.local.example.ts -> gate.local.ts)
+src/utils/gate.local.ts
