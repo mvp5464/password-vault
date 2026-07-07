@@ -5,6 +5,7 @@ import {
   listEntries,
   deleteEntry,
   updateEntry,
+  useEntry,
 } from "../controllers/vaultController";
 import { rateLimit } from "../middleware/ratelimit";
 
@@ -27,3 +28,4 @@ vaultRoute.post("/add", withRateLimit(addEntry));
 vaultRoute.post("/list", withRateLimit(listEntries));
 vaultRoute.post("/delete", withRateLimit(deleteEntry));
 vaultRoute.post("/update", withRateLimit(updateEntry));
+vaultRoute.post("/use", withRateLimit(useEntry));

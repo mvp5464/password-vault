@@ -1,14 +1,21 @@
 import { login, listEntries } from "@/api";
-import { useState, useMemo } from "react";
-import { Search, Lock, ShieldCheck, LogOut, PlusCircle } from "lucide-react";
-import type { VaultEntryType } from "@/utils/types";
+import { useState, useMemo, useEffect } from "react";
+import {
+  loadSession,
+  saveSession,
+  clearSession,
+  SESSION_TTL_DAYS,
+} from "@/utils/session";
+import { Search, Lock, ShieldCheck, PlusCircle, ArrowUpDown } from "lucide-react";
+import type { VaultEntryType, ItemType } from "@/utils/types";
+import { cn } from "@/lib/utils";
 
 // components
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import { EntryForm } from "@/components/EntryForm";
 import { VaultCard } from "@/components/VaultCard";
+import { IstClock } from "@/components/IstClock";
 import { Separator } from "@/components/ui/separator";
 import {
   Card,
@@ -19,41 +26,162 @@ import {
 } from "@/components/ui/card";
 import { Navbar } from "./Navbar";
 
+type SortOption = "first-added" | "recent" | "most-used" | "name";
+
+const SORT_OPTIONS: { value: SortOption; label: string }[] = [
+  { value: "first-added", label: "First added" },
+  { value: "recent", label: "Recently added" },
+  { value: "most-used", label: "Most used" },
+  { value: "name", label: "Name (A–Z)" },
+];
+
+type TypeFilter = "all" | ItemType;
+
+const TYPE_TABS: { value: TypeFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "login", label: "Logins" },
+  { value: "card", label: "Cards" },
+  { value: "id", label: "IDs" },
+  { value: "note", label: "Notes" },
+  { value: "custom", label: "Custom" },
+];
+
+// Non-sensitive text used for search. Deliberately excludes secrets
+// (passwords, card/ID numbers, CVV/PIN) so they never leak via filtering.
+function entryHaystack(entry: VaultEntryType): string {
+  const parts: string[] = [entry.name];
+  switch (entry.type) {
+    case "login":
+      parts.push(entry.username);
+      break;
+    case "card":
+      parts.push(entry.cardholder, entry.network ?? "");
+      break;
+    case "id":
+      parts.push(entry.docType, entry.fullName, entry.authority ?? "");
+      break;
+    case "note":
+      parts.push(entry.content);
+      break;
+    case "custom":
+      parts.push(...entry.fields.map((f) => f.label));
+      break;
+  }
+  return parts.join(" ").toLowerCase();
+}
+
 export default function Dashboard() {
   const [master, setMaster] = useState("");
   const [loggedIn, setLoggedIn] = useState(false);
+  const [remember, setRemember] = useState(false);
   const [vault, setVault] = useState<VaultEntryType[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState<SortOption>("first-added");
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
+  const [newType, setNewType] = useState<ItemType>("login");
   const [selectedEntry, setSelectedEntry] = useState<VaultEntryType | null>(
     null,
   );
 
-  const fetchVault = async () => {
-    const entries = await listEntries(master);
+  const fetchVault = async (m: string = master) => {
+    const entries = await listEntries(m);
     setVault(entries);
   };
 
   const handleLogin = async () => {
+    // `master` is the wrapped input "<date+2><base><hour+1>"; the server gate
+    // verifies and strips it. Everything after login uses the stripped base,
+    // since data endpoints derive the encryption key from it.
     const res = await login(master);
     if (res.success) {
+      const base = master.slice(2, -2);
+      setMaster(base);
       setLoggedIn(true);
-      fetchVault();
+      // Only persist if the user opted in; otherwise clear any prior session.
+      if (remember) await saveSession(base);
+      else clearSession();
+      fetchVault(base);
     }
   };
 
   const handleLogout = () => {
     setLoggedIn(false);
     setMaster("");
+    setRemember(false);
     setVault([]);
+    clearSession();
+  };
+
+  // Restore a remembered session on load. The stored value is the base master;
+  // since `/login` now requires the time-wrapped form, we re-verify by fetching
+  // the vault directly (listEntries throws on 401). Remember-me is an explicit
+  // trusted-device opt-in, so it intentionally bypasses the fresh-login gate.
+  useEffect(() => {
+    (async () => {
+      const stored = await loadSession();
+      if (!stored) return;
+      try {
+        const entries = await listEntries(stored);
+        setMaster(stored);
+        setRemember(true);
+        setLoggedIn(true);
+        saveSession(stored); // sliding window: renew expiry on each visit
+        setVault(entries);
+      } catch {
+        clearSession();
+      }
+    })();
+    // run once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Optimistically bump the local usage count so "Most used" reorders
+  // immediately, without waiting for a refetch.
+  const handleUsed = (id: number) => {
+    setVault((prev) =>
+      prev.map((entry) =>
+        entry.id === id
+          ? { ...entry, usageCount: entry.usageCount + 1 }
+          : entry,
+      ),
+    );
   };
 
   const filteredVault = useMemo(() => {
-    return vault.filter(
+    const q = searchQuery.toLowerCase();
+    const filtered = vault.filter(
       (entry) =>
-        entry.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        entry.username.toLowerCase().includes(searchQuery.toLowerCase()),
+        (typeFilter === "all" || entry.type === typeFilter) &&
+        entryHaystack(entry).includes(q),
     );
-  }, [vault, searchQuery]);
+
+    const sorted = [...filtered];
+    switch (sortBy) {
+      case "most-used":
+        sorted.sort((a, b) => b.usageCount - a.usageCount || a.id - b.id);
+        break;
+      case "recent":
+        sorted.sort((a, b) => b.id - a.id);
+        break;
+      case "name":
+        sorted.sort((a, b) => a.name.localeCompare(b.name));
+        break;
+      case "first-added":
+      default:
+        sorted.sort((a, b) => a.id - b.id);
+        break;
+    }
+    return sorted;
+  }, [vault, searchQuery, sortBy, typeFilter]);
+
+  // Per-type counts for the tab badges.
+  const typeCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: vault.length };
+    for (const entry of vault) {
+      counts[entry.type] = (counts[entry.type] ?? 0) + 1;
+    }
+    return counts;
+  }, [vault]);
 
   if (!loggedIn) {
     return (
@@ -77,6 +205,8 @@ export default function Dashboard() {
             </CardHeader>
 
             <CardContent className="space-y-4">
+              <IstClock />
+
               <div className="space-y-2">
                 <Input
                   type="password"
@@ -87,6 +217,17 @@ export default function Dashboard() {
                   onKeyDown={(e) => e.key === "Enter" && handleLogin()}
                 />
               </div>
+
+              <label className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-400 cursor-pointer select-none px-1">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(e) => setRemember(e.target.checked)}
+                  className="accent-primary w-4 h-4"
+                />
+                Remember me for {SESSION_TTL_DAYS} days on this device
+              </label>
+
               <Button
                 className="w-full h-12 text-lg font-semibold shadow-lg shadow-primary/20 hover:shadow-primary/40 transition-all active:scale-[0.98]"
                 onClick={handleLogin}
@@ -134,6 +275,8 @@ export default function Dashboard() {
             <EntryForm
               master={master}
               selected={selectedEntry}
+              newType={newType}
+              onTypeChange={setNewType}
               onSaved={() => {
                 fetchVault();
                 setSelectedEntry(null);
@@ -157,18 +300,69 @@ export default function Dashboard() {
               </p>
             </div>
 
-            <div className="relative w-full sm:w-72">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
-              <Input
-                placeholder="Search accounts..."
-                className="pl-10 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              <div className="relative flex-1 sm:w-72">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
+                <Input
+                  placeholder="Search accounts..."
+                  className="pl-10 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 shadow-sm"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+              </div>
+
+              <div className="relative shrink-0">
+                <ArrowUpDown className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4 pointer-events-none" />
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as SortOption)}
+                  title="Sort entries"
+                  className="h-9 appearance-none rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm pl-9 pr-8 text-sm text-slate-700 dark:text-slate-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary cursor-pointer"
+                >
+                  {SORT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
           <Separator className="bg-slate-200 dark:bg-slate-800" />
+
+          {/* Type filter tabs */}
+          <div className="flex flex-wrap gap-2">
+            {TYPE_TABS.map((tab) => {
+              const active = typeFilter === tab.value;
+              const count = typeCounts[tab.value] ?? 0;
+              return (
+                <button
+                  key={tab.value}
+                  type="button"
+                  onClick={() => setTypeFilter(tab.value)}
+                  className={cn(
+                    "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors border",
+                    active
+                      ? "bg-primary text-primary-foreground border-transparent shadow-sm"
+                      : "bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700",
+                  )}
+                >
+                  {tab.label}
+                  <span
+                    className={cn(
+                      "text-[10px] rounded-full px-1.5 py-0.5",
+                      active
+                        ? "bg-white/20"
+                        : "bg-slate-100 dark:bg-slate-800 text-slate-400",
+                    )}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
           {/* Grid Layout */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -180,6 +374,7 @@ export default function Dashboard() {
                 isSelected={selectedEntry?.id === entry.id}
                 onEdit={() => setSelectedEntry(entry)}
                 onDeleted={fetchVault}
+                onUsed={handleUsed}
               />
             ))}
 

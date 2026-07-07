@@ -1,8 +1,20 @@
+import type { VaultEntryType } from "@/utils/types";
+
 const BASE_URL =
   import.meta.env.VITE_API_URL || "http://localhost:3001/password/api/v1";
 
+// Distributes Omit across each union member so type-specific fields survive.
+type DistributiveOmit<T, K extends keyof any> = T extends unknown
+  ? Omit<T, K>
+  : never;
+
+// The editable fields of an entry (everything except server-managed ones).
+type EntryFields = DistributiveOmit<VaultEntryType, "id" | "usageCount">;
+
+export type AddEntryPayload = EntryFields & { master: string };
+export type UpdateEntryPayload = EntryFields & { master: string; id: number };
+
 export async function login(master: string) {
-  console.log({ BASE_URL });
   const res = await fetch(`${BASE_URL}/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -12,12 +24,7 @@ export async function login(master: string) {
   return res.json();
 }
 
-export async function addEntry(data: {
-  master: string;
-  name: string;
-  username: string;
-  password: string;
-}) {
+export async function addEntry(data: AddEntryPayload) {
   const res = await fetch(`${BASE_URL}/add`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -50,13 +57,16 @@ export async function deleteEntry(master: string, id: number) {
   return res.json();
 }
 
-export async function updateEntry(data: {
-  master: string;
-  id: number;
-  name: string;
-  username: string;
-  password: string;
-}) {
+export async function useEntry(master: string, id: number) {
+  const res = await fetch(`${BASE_URL}/use`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ master, id }),
+  });
+  return res.json();
+}
+
+export async function updateEntry(data: UpdateEntryPayload) {
   const res = await fetch(`${BASE_URL}/update`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
